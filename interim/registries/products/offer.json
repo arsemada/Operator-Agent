@@ -1,0 +1,38 @@
+{
+  "version": "offer-1",
+  "updated_at": "2026-12-22T12:00:00Z",
+  "pilot_price_usd": 1000,
+  "price_note": "Owner-set pilot price. This number is not a Week 2 proven price.",
+  "products": [
+    {
+      "id": "larkspur-harness",
+      "name": "Larkspur Verified Delivery Harness",
+      "proven": [
+        "Blue-green change-over from 1.0.0 to 1.1.0",
+        "Run 8 served 141 requests on 1.0.0 and 170 on 1.1.0",
+        "Deterministic Larkspur planning used 0 tokens and 0.00 USD",
+        "State isolated by run_id",
+        "Idempotency keys on money writes",
+        "Prompt injection filtered",
+        "Commits and issues under verified-delivery-bot",
+        "47 unit tests passed"
+      ],
+      "limits": [
+        "Local relay worker, not hosted SaaS",
+        "Run 8 deferred 264 of 311 deliveries",
+        "Examiner checks mold shape and three money or safety rules only",
+        "Non-Larkspur repos are not proven without custom planning rules"
+      ]
+    },
+    {
+      "id": "policy-audit",
+      "name": "Custom Policy Onboarding and Examiner Audit",
+      "proven": [
+        "Fixed-fee add-on for custom policy onboarding and examiner coverage audit"
+      ],
+      "limits": [
+        "Does not claim the Week 2 examiner already covers full Larkspur business rules"
+      ]
+    }
+  ]
+}
