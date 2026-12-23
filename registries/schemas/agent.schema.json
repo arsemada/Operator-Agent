@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent.schema.json",
+  "title": "Agent registry entry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "role",
+    "model",
+    "daily_budget_usd",
+    "tools",
+    "context_recipe",
+    "policy_tier_default",
+    "rule_ids"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "role": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "daily_budget_usd": { "type": "number", "exclusiveMinimum": 0 },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "context_recipe": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "policy_tier_default": {
+      "type": "string",
+      "enum": ["act", "act_and_notify", "wait_for_approval", "never"]
+    },
+    "rule_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^rule-[1-9][0-9]*$" }
+    }
+  }
+}
