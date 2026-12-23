@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "product.schema.json",
+  "title": "Product registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "updated_at", "pilot_price_usd", "price_note", "products"],
+  "properties": {
+    "version": { "type": "string", "pattern": "^offer-[0-9]+$" },
+    "updated_at": { "type": "string", "minLength": 1 },
+    "pilot_price_usd": { "type": "number", "exclusiveMinimum": 0 },
+    "price_note": { "type": "string", "minLength": 1 },
+    "products": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "owner", "proven", "limits", "rule_ids"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "owner": { "type": "string", "minLength": 1 },
+          "proven": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "limits": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "rule_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^rule-[1-9][0-9]*$" }
+          }
+        }
+      }
+    }
+  }
+}
