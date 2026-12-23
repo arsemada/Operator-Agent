@@ -1,0 +1,9 @@
+{
+  "id": "outreach",
+  "role": "outreach",
+  "model": "none",
+  "daily_budget_usd": 0.5,
+  "tools": ["offer.read", "mail.send"],
+  "context_recipe": ["prospect", "live_offer", "rules"],
+  "policy_tier_default": "act_and_notify"
+}
