@@ -1,0 +1,10 @@
+{
+  "id": "lead",
+  "role": "orchestrator",
+  "model": "none",
+  "daily_budget_usd": 0.5,
+  "tools": ["route", "goal"],
+  "context_recipe": ["goal", "kill_switch", "pipeline"],
+  "policy_tier_default": "act",
+  "rule_ids": ["rule-7", "rule-10"]
+}
