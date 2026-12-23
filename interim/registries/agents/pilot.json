@@ -1,0 +1,9 @@
+{
+  "id": "pilot",
+  "role": "pilot_delivery",
+  "model": "none",
+  "daily_budget_usd": 0.5,
+  "tools": ["submit_order", "order_status"],
+  "context_recipe": ["approval", "idempotency_key", "checkpoint"],
+  "policy_tier_default": "wait_for_approval"
+}
