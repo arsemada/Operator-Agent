@@ -1,0 +1,10 @@
+{
+  "id": "conversation",
+  "role": "conversation",
+  "model": "none",
+  "daily_budget_usd": 0.5,
+  "tools": ["mail.read", "offer.read", "pipeline.write"],
+  "context_recipe": ["prospect", "live_offer", "untrusted_reply", "commitments"],
+  "policy_tier_default": "act_and_notify",
+  "rule_ids": ["rule-1", "rule-2", "rule-4", "rule-6", "rule-11", "rule-12"]
+}
