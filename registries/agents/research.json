@@ -1,0 +1,10 @@
+{
+  "id": "research",
+  "role": "research",
+  "model": "none",
+  "daily_budget_usd": 0.5,
+  "tools": ["market.read", "memory.write"],
+  "context_recipe": ["company", "public_signals"],
+  "policy_tier_default": "act",
+  "rule_ids": ["rule-3", "rule-7"]
+}
