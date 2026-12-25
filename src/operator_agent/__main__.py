@@ -9,9 +9,8 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     validate_registries(root)
     agent = OperatorAgent(root=root, data_dir=root / "runtime")
-    agent.research("brightcart")
-    sent = agent.outreach("nadia")
-    print(sent["status"], sent.get("price_usd"), sent.get("offer_version"))
+    for row in agent.run_cycle():
+        print(row.get("person_id"), row.get("status"), row.get("step") or row.get("reason"))
 
 
 if __name__ == "__main__":
