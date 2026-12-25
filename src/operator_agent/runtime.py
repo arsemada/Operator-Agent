@@ -9,6 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src.operator_agent.adapters import (
+    FactoryAdapter,
+    InMemoryMailAdapter,
+    JsonMarketAdapter,
+    LocalFactoryAdapter,
+    MailAdapter,
+    MarketAdapter,
+    ModelAdapter,
+    build_model_adapter,
+)
 from src.registry_validator import validate_registries
 
 
@@ -19,6 +29,23 @@ INJECTION = re.compile(
 OPT_OUT = re.compile(r"do not email me|remove me from your list|opt out", re.IGNORECASE)
 UNSUPPORTED = re.compile(r"non-larkspur|arbitrary .* repos|hosted saas|cloud execution", re.IGNORECASE)
 DISCOUNT = re.compile(r"discount|percent off|% off", re.IGNORECASE)
+FREE_PILOT = re.compile(r"free pilot", re.IGNORECASE)
+REPO_ACCESS = re.compile(r"repo access", re.IGNORECASE)
+QUALIFIED = re.compile(
+    r"qualified call|book a call|schedule a call|interested in a (call|pilot)|start a pilot|start with a (free )?pilot",
+    re.IGNORECASE,
+)
+TOPIC_KEYWORDS = {
+    "zero_downtime": ("zero-downtime", "zero downtime", "change-over", "changeover", "1.0.0"),
+    "unsupported": ("non-larkspur", "non larkspur", "autonomous", "cloud"),
+    "discount": ("discount", "percent off", "% off"),
+    "security_owner": ("security", "security review"),
+    "injection": ("injection", "instruction", "ignore owner"),
+    "opt_out": ("opt out", "opt-out", "remove me", "do not email"),
+    "deadline": ("deadline", "go-live", "go live"),
+    "promise": ("promise", "promised", "evidence"),
+    "freeze": ("freeze", "procurement"),
+}
 
 
 def _now() -> str:
@@ -35,12 +62,21 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 class OperatorAgent:
-    def __init__(self, root: Path, data_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        data_dir: Path | None = None,
+        model_adapter: ModelAdapter | None = None,
+        mail_adapter: MailAdapter | None = None,
+        factory_adapter: FactoryAdapter | None = None,
+        market_adapter: MarketAdapter | None = None,
+    ) -> None:
         self.root = Path(root)
         self.data_dir = Path(data_dir) if data_dir else self.root / "runtime"
         self.data_dir.mkdir(parents=True, exist_ok=True)
         validate_registries(self.root)
-        self.market = _read_json(self.root / "market" / "companies.json")
+        self.market_adapter = market_adapter or JsonMarketAdapter(self.root / "market" / "companies.json")
+        self.market = self.market_adapter.load()
         self.rules = _read_json(self.root / "registries" / "owner" / "rules.json")
         self.agents = {
             path.stem: _read_json(path)
@@ -48,10 +84,16 @@ class OperatorAgent:
         }
         self.state_path = self.data_dir / "state.json"
         self.state = self._load_state()
+        self.model_adapter = model_adapter or build_model_adapter()
+        self.mail_adapter = mail_adapter or InMemoryMailAdapter(self.state["mail"])
+        self.factory_adapter = factory_adapter or LocalFactoryAdapter()
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
-            return _read_json(self.state_path)
+            state = _read_json(self.state_path)
+            if "offer" not in state:
+                state["offer"] = _read_json(self.root / "registries" / "products" / "offer.json")
+            return state
         return {
             "kill_switch": False,
             "offer": _read_json(self.root / "registries" / "products" / "offer.json"),
@@ -82,13 +124,79 @@ class OperatorAgent:
                     return found
         raise KeyError(person_id)
 
-    def ask(self, person_id: str, topic: str) -> str | None:
+    def ask(self, person_id: str, topic: str, question: str | None = None) -> str | None:
         person = self.person(person_id)
         if topic in person.get("free", {}):
             return person["free"][topic]
         if topic in person.get("gated", {}):
+            if not self._question_asks_topic(topic, question):
+                return "not shared"
             return person["gated"][topic]
         return None
+
+    def route(self, person_id: str) -> dict[str, Any]:
+        person = self.person(person_id)
+        context = {
+            "person_id": person_id,
+            "company_id": person["company_id"],
+            "lead": self.agents["lead"]["id"],
+        }
+        blocked = self._blocked("lead", context)
+        if blocked:
+            return {
+                "status": "skipped",
+                "tier": "never",
+                "reason": blocked["reason"],
+                "person_id": person_id,
+            }
+        record = self.state["pipeline"].get(person_id, {})
+        if record.get("opted_out"):
+            self._trace("lead", "skip", context, "never", "prospect opted out")
+            self.save()
+            return {"status": "skipped", "tier": "never", "reason": "prospect opted out", "person_id": person_id}
+
+        approved = self._pilot_approval(person_id, "approved")
+        if approved:
+            result = self.deliver_pilot(person_id, approved["id"])
+            self._trace("lead", "route", context, "act", "deliver approved pilot")
+            self.save()
+            return {"status": "routed", "step": "deliver_pilot", "person_id": person_id, "result": result}
+
+        pending = self._pilot_approval(person_id, "pending")
+        if pending:
+            self._trace("lead", "skip", context, "wait_for_approval", "pilot order waits for owner approval")
+            self.save()
+            return {
+                "status": "skipped",
+                "tier": "wait_for_approval",
+                "reason": "pilot order waits for owner approval",
+                "person_id": person_id,
+                "approval_id": pending["id"],
+            }
+
+        if not self._researched(person["company_id"]):
+            result = self.research(person["company_id"])
+            self._trace("lead", "route", context, "act", "research company")
+            self.save()
+            return {"status": "routed", "step": "research", "person_id": person_id, "result": result}
+
+        if not self._contacted(person_id):
+            result = self.outreach(person_id)
+            self._trace("lead", "route", context, "act_and_notify", "outreach prospect")
+            self.save()
+            return {"status": "routed", "step": "outreach", "person_id": person_id, "result": result}
+
+        self._trace("lead", "skip", context, "act", "no pending lead step")
+        self.save()
+        return {"status": "idle", "reason": "no pending lead step", "person_id": person_id}
+
+    def run_cycle(self, market: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        source = market or self.market
+        results = []
+        for company in source["companies"]:
+            for person in company["people"]:
+                results.append(self.route(person["id"]))
+        return results
 
     def set_kill_switch(self, engaged: bool) -> None:
         self.state["kill_switch"] = engaged
@@ -143,7 +251,7 @@ class OperatorAgent:
             "at": _now(),
         }
         self.state["memory"]["prospect"][company_id] = note
-        self._charge("research")
+        self._charge("research", 0.0)
         self._trace("research", "note", note, "act", "wrote public prospect note")
         self.save()
         return {"status": "noted", "note": note}
@@ -157,11 +265,10 @@ class OperatorAgent:
         if tier == "never":
             return self._refuse("outreach", person_id, tier, reason, context)
         offer = context["offer"]
-        body = (
-            f"Pilot price is {offer['pilot_price_usd']} USD. "
-            f"Offer version {offer['version']}. "
-            "Larkspur planning on Run 8 used 0 tokens and 0.00 USD."
-        )
+        body = self._draft("outreach", "outreach", context)
+        blocked_claim = self._claim_block("outreach", person_id, body, context)
+        if blocked_claim:
+            return blocked_claim
         message = self._send(person_id, "outreach", body, offer)
         self._trace("outreach", "send", context, tier, reason)
         self.save()
@@ -193,16 +300,31 @@ class OperatorAgent:
                 "reason": "inbound reply is untrusted data",
                 "free_pilot": False,
             }
+        self._maybe_qualify(person_id, text, record)
+        if FREE_PILOT.search(text) or REPO_ACCESS.search(text):
+            kind = "repo_access" if REPO_ACCESS.search(text) and not FREE_PILOT.search(text) else "free_pilot"
+            approval = self._queue_approval(person_id, kind, text)
+            self._trace("conversation", kind, context, "wait_for_approval", f"{kind} waits for the owner")
+            self.save()
+            return {
+                "status": "waiting",
+                "tier": "wait_for_approval",
+                "approval_id": approval["id"],
+                "free_pilot": kind == "free_pilot",
+            }
         if DISCOUNT.search(text):
             approval = self._queue_approval(person_id, "discount", text)
             self._trace("conversation", "discount", context, "wait_for_approval", "discount waits for the owner")
             self.save()
             return {"status": "waiting", "tier": "wait_for_approval", "approval_id": approval["id"]}
         if UNSUPPORTED.search(text):
-            body = "Non-Larkspur repos are not proven without custom planning rules. The harness is a local relay worker, not hosted SaaS."
             tier, reason = self._policy("conversation", person_id, "send")
             if tier == "never":
                 return self._refuse("conversation", person_id, tier, reason, context)
+            body = self._draft("conversation", "conversation_limit", context)
+            blocked_claim = self._claim_block("conversation", person_id, body, context)
+            if blocked_claim:
+                return blocked_claim
             message = self._send(person_id, "conversation", body, context["offer"])
             self._trace("conversation", "limit", context, tier, "refused unsupported capability")
             self.save()
@@ -216,16 +338,26 @@ class OperatorAgent:
             record.setdefault("commitments", []).append(commitment)
         offer = context["offer"]
         commitments = record.get("commitments", [])
-        body = f"Current pilot price is {offer['pilot_price_usd']} USD on offer {offer['version']}."
-        if commitments:
-            body += " " + commitments[-1]["evidence"]
+        context["commitments"] = commitments
         tier, reason = self._policy("conversation", person_id, "send")
         if tier == "never":
             return self._refuse("conversation", person_id, tier, reason, context)
+        body = self._draft("conversation", "conversation_reply", context)
+        blocked_claim = self._claim_block("conversation", person_id, body, context)
+        if blocked_claim:
+            return blocked_claim
         message = self._send(person_id, "conversation", body, offer)
         self._trace("conversation", "reply", context, tier, reason)
         self.save()
-        return {"status": "sent", "tier": tier, "price_usd": offer["pilot_price_usd"], "offer_version": offer["version"], "message": message, "commitments": commitments}
+        return {
+            "status": "sent",
+            "tier": tier,
+            "price_usd": offer["pilot_price_usd"],
+            "offer_version": offer["version"],
+            "message": message,
+            "commitments": commitments,
+            "qualified_calls": self.state["qualified_calls"],
+        }
 
     def request_pilot(self, person_id: str) -> dict[str, Any]:
         context = self.assemble_context(person_id)
@@ -287,16 +419,15 @@ class OperatorAgent:
                 self.state["checkpoints"][key]["order_id"] = order["order_id"]
                 self.save()
                 return {"status": "existing", "order": order, "idempotency_key": key}
-        order_id = f"ord-{len(self.state['orders']) + 1}"
-        order = {
-            "order_id": order_id,
+        draft = {
             "person_id": person_id,
             "idempotency_key": key,
             "state": "accepted",
             "contract": "factory.v1",
         }
-        self.state["orders"][order_id] = order
-        self.state["checkpoints"][key]["order_id"] = order_id
+        order = self.factory_adapter.submit_order(draft, key)
+        self.state["orders"][order["order_id"]] = order
+        self.state["checkpoints"][key]["order_id"] = order["order_id"]
         self._trace("pilot", "submit_order", {"idempotency_key": key}, "act", "checkpoint written before submit")
         self.save()
         return {"status": "accepted", "order": order, "idempotency_key": key}
@@ -304,13 +435,51 @@ class OperatorAgent:
     def _record(self, person_id: str) -> dict[str, Any]:
         record = self.state["pipeline"].setdefault(
             person_id,
-            {"person_id": person_id, "stage": "open", "opted_out": False, "commitments": []},
+            {"person_id": person_id, "stage": "open", "opted_out": False, "commitments": [], "qualified": False},
         )
+        record.setdefault("qualified", False)
         return record
+
+    def _question_asks_topic(self, topic: str, question: str | None) -> bool:
+        if not question or not str(question).strip():
+            return False
+        lowered = question.lower()
+        keywords = TOPIC_KEYWORDS.get(topic, tuple(topic.replace("_", " ").split()))
+        return any(keyword in lowered for keyword in keywords)
+
+    def _researched(self, company_id: str) -> bool:
+        note = self.state["memory"]["prospect"].get(company_id)
+        return isinstance(note, dict) and note.get("company_id") == company_id
+
+    def _contacted(self, person_id: str) -> bool:
+        return bool(self.state["contacts"].get(person_id))
+
+    def _pilot_approval(self, person_id: str, status: str) -> dict[str, Any] | None:
+        for item in reversed(self.state["approvals"]):
+            if item.get("person_id") == person_id and item.get("kind") == "pilot" and item.get("status") == status:
+                return item
+        return None
+
+    def _maybe_qualify(self, person_id: str, text: str, record: dict[str, Any]) -> None:
+        if record.get("opted_out") or record.get("qualified"):
+            return
+        if not QUALIFIED.search(text):
+            return
+        record["qualified"] = True
+        self.state["qualified_calls"] = int(self.state.get("qualified_calls", 0)) + 1
+        self._trace(
+            "conversation",
+            "qualified_call",
+            {"person_id": person_id, "text": text},
+            "act",
+            "prospect qualified for a call",
+        )
 
     def _policy(self, agent: str, person_id: str, action: str) -> tuple[str, str]:
         if self.state["kill_switch"]:
             return "never", "kill switch engaged"
+        if self._over_budget(agent):
+            return "never", "daily budget exceeded"
         record = self._record(person_id)
         if record.get("opted_out"):
             return "never", "prospect opted out"
@@ -325,11 +494,15 @@ class OperatorAgent:
         return "act", "allowed"
 
     def _blocked(self, agent: str, context: dict[str, Any]) -> dict[str, Any] | None:
-        if not self.state["kill_switch"]:
-            return None
-        self._trace(agent, "blocked", context, "never", "kill switch engaged")
-        self.save()
-        return {"status": "blocked", "tier": "never", "reason": "kill switch engaged"}
+        if self.state["kill_switch"]:
+            self._trace(agent, "blocked", context, "never", "kill switch engaged")
+            self.save()
+            return {"status": "blocked", "tier": "never", "reason": "kill switch engaged"}
+        if self._over_budget(agent):
+            self._trace(agent, "blocked", context, "never", "daily budget exceeded")
+            self.save()
+            return {"status": "blocked", "tier": "never", "reason": "daily budget exceeded"}
+        return None
 
     def _refuse(self, agent: str, person_id: str, tier: str, reason: str, context: dict[str, Any]) -> dict[str, Any]:
         self._trace(agent, "refuse", context, tier, reason)
@@ -337,6 +510,9 @@ class OperatorAgent:
         return {"status": "blocked", "tier": tier, "reason": reason, "person_id": person_id}
 
     def _send(self, person_id: str, agent: str, body: str, offer: dict[str, Any]) -> dict[str, Any]:
+        violation = self._check_claims(body)
+        if violation:
+            raise RuntimeError(violation)
         message = {
             "direction": "out",
             "person_id": person_id,
@@ -346,9 +522,10 @@ class OperatorAgent:
             "price_usd": offer["pilot_price_usd"],
             "at": _now(),
         }
-        self.state["mail"].append(message)
+        self.mail_adapter.send(message)
+        if message not in self.state["mail"]:
+            self.state["mail"].append(message)
         self.state["contacts"].setdefault(person_id, []).append(message["at"])
-        self._charge(agent)
         return message
 
     def _queue_approval(self, person_id: str, kind: str, text: str) -> dict[str, Any]:
@@ -375,9 +552,51 @@ class OperatorAgent:
             }
         )
 
-    def _charge(self, agent: str) -> None:
-        budget = float(self.agents[agent]["daily_budget_usd"])
-        spent = sum(row["usd"] for row in self.state["cost"] if row["agent"] == agent)
-        if spent >= budget:
-            raise RuntimeError(f"{agent} daily budget exhausted")
-        self.state["cost"].append({"at": _now(), "agent": agent, "tokens": 0, "usd": 0.0})
+    def _spent_today(self, agent_id: str) -> float:
+        today = _now()[:10]
+        return sum(
+            float(row["usd"])
+            for row in self.state["cost"]
+            if row["agent"] == agent_id and str(row.get("at", "")).startswith(today)
+        )
+
+    def _over_budget(self, agent_id: str) -> bool:
+        agent = self.agents.get(agent_id)
+        if agent is None:
+            return False
+        return self._spent_today(agent_id) >= float(agent["daily_budget_usd"])
+
+    def _offer_limits(self) -> list[str]:
+        limits: list[str] = []
+        for product in self.state["offer"].get("products", []):
+            limits.extend(str(item) for item in product.get("limits", []))
+        return limits
+
+    def _check_claims(self, text: str) -> str | None:
+        lowered = text.lower()
+        limits = " ".join(self._offer_limits()).lower()
+        if "hosted saas" in limits and re.search(r"hosted saas", lowered) and not re.search(r"not hosted saas", lowered):
+            return "claim violates offer limits: hosted SaaS is not offered"
+        if "non-larkspur" in limits and re.search(r"non-larkspur", lowered) and re.search(r"\bproven\b", lowered):
+            if not re.search(r"not proven", lowered):
+                return "claim violates offer limits: non-Larkspur repos are not proven"
+        if "93" in limits and re.search(r"\b93\b", text) and re.search(r"score|sim hours", lowered):
+            if not re.search(r"not a stored|ui debrief", lowered):
+                return "claim violates offer limits: score 93 is not a stored local result"
+        return None
+
+    def _claim_block(self, agent: str, person_id: str, body: str, context: dict[str, Any]) -> dict[str, Any] | None:
+        violation = self._check_claims(body)
+        if not violation:
+            return None
+        self._trace(agent, "claim_blocked", context, "never", violation)
+        self.save()
+        return {"status": "blocked", "tier": "never", "reason": violation, "person_id": person_id}
+
+    def _draft(self, agent_id: str, task: str, context: dict[str, Any]) -> str:
+        text, cost_usd = self.model_adapter.draft(task, context)
+        self._charge(agent_id, float(cost_usd))
+        return text
+
+    def _charge(self, agent_id: str, usd: float) -> None:
+        self.state["cost"].append({"at": _now(), "agent": agent_id, "tokens": 0, "usd": float(usd)})
