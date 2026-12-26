@@ -4,9 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Protocol
+
+
+STUB_PROVIDERS = {"", "stub", "none", "local", "memory", "inmemory"}
+LIVE_MODEL_PROVIDERS = {"openai", "anthropic", "gemini"}
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_TOKEN_USD = 0.000002
+OPENROUTER_FALLBACK_COST_USD = 0.01
+SECRET_ENV_VARS = (
+    "OPERATOR_MODEL_API_KEY",
+    "OPERATOR_MAIL_API_KEY",
+    "OPERATOR_FACTORY_API_KEY",
+)
 
 
 class ModelAdapter(Protocol):
@@ -59,6 +73,92 @@ class StubModelAdapter:
         raise ValueError(f"unknown draft task: {task}")
 
 
+class OpenRouterModelAdapter:
+    """Live OpenRouter chat-completions drafter. Policy stays in runtime.py."""
+
+    def __init__(self, api_key: str | None = None, model_name: str | None = None) -> None:
+        self.api_key = (api_key if api_key is not None else os.environ.get("OPERATOR_MODEL_API_KEY", "")).strip()
+        self.model_name = (model_name if model_name is not None else os.environ.get("OPERATOR_MODEL_NAME", "")).strip()
+        if not self.api_key:
+            raise NotImplementedError("live mode requires OPERATOR_MODEL_API_KEY")
+        if not self.model_name:
+            raise NotImplementedError("live mode requires OPERATOR_MODEL_NAME")
+        self.last_metadata: dict[str, Any] = {}
+
+    def draft(self, task: str, context: dict[str, Any]) -> tuple[str, float]:
+        payload = {
+            "model": self.model_name,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Draft a short B2B sales message from the supplied task and context. "
+                        "Return only the message text."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps({"task": task, "context": context}, default=str),
+                },
+            ],
+        }
+        request = urllib.request.Request(
+            OPENROUTER_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                raw = response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(self._redact(f"OpenRouter HTTP {exc.code}")) from None
+        except urllib.error.URLError as exc:
+            raise RuntimeError(self._redact(f"OpenRouter request failed: {exc.reason}")) from None
+        except Exception as exc:
+            raise RuntimeError(self._redact(f"OpenRouter request failed: {exc}")) from None
+
+        try:
+            body = json.loads(raw)
+            text = str(body["choices"][0]["message"]["content"]).strip()
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(self._redact(f"OpenRouter response was not usable: {exc}")) from None
+        if not text:
+            raise RuntimeError("OpenRouter response contained empty draft text")
+
+        cost_usd, source = self._cost_from_response(body)
+        self.last_metadata = {
+            "provider": "openrouter",
+            "model": self.model_name,
+            "cost_source": source,
+            "cost_usd": cost_usd,
+        }
+        return text, cost_usd
+
+    def _cost_from_response(self, body: dict[str, Any]) -> tuple[float, str]:
+        usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        if usage.get("cost") is not None:
+            return float(usage["cost"]), "usage.cost"
+        total_tokens = usage.get("total_tokens")
+        if total_tokens is None:
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+            if prompt_tokens is not None or completion_tokens is not None:
+                total_tokens = int(prompt_tokens or 0) + int(completion_tokens or 0)
+        if total_tokens is not None:
+            return float(total_tokens) * OPENROUTER_TOKEN_USD, "token_estimate"
+        return OPENROUTER_FALLBACK_COST_USD, "fallback"
+
+    def _redact(self, text: str) -> str:
+        redacted = str(text)
+        if self.api_key:
+            redacted = redacted.replace(self.api_key, "[redacted]")
+        return redacted
+
+
 class InMemoryMailAdapter:
     def __init__(self, messages: list[dict[str, Any]] | None = None) -> None:
         self.messages = messages if messages is not None else []
@@ -106,10 +206,76 @@ class JsonMarketAdapter:
         return payload
 
 
+def _provider_name(explicit: str | None, env_name: str, default: str = "stub") -> str:
+    return (explicit or os.environ.get(env_name) or default).strip().lower()
+
+
+def _require_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise NotImplementedError(f"live mode requires {name}")
+    return value
+
+
+def _is_stub(name: str) -> bool:
+    return name in STUB_PROVIDERS
+
+
 def build_model_adapter(provider: str | None = None) -> ModelAdapter:
-    name = (provider or os.environ.get("OPERATOR_MODEL_PROVIDER") or "stub").strip().lower()
-    if name in {"", "stub", "none"}:
+    name = _provider_name(provider, "OPERATOR_MODEL_PROVIDER")
+    if _is_stub(name):
         return StubModelAdapter()
+    _require_env("OPERATOR_MODEL_API_KEY")
+    _require_env("OPERATOR_MODEL_NAME")
+    if name == "openrouter":
+        return OpenRouterModelAdapter()
+    if name in LIVE_MODEL_PROVIDERS:
+        raise NotImplementedError(
+            f"live model provider {name!r} is not wired yet; missing live model endpoint implementation"
+        )
+    raise NotImplementedError(f"unknown model provider {name!r}; missing live model endpoint implementation")
+
+
+def build_mail_adapter(
+    provider: str | None = None,
+    messages: list[dict[str, Any]] | None = None,
+) -> MailAdapter:
+    name = _provider_name(provider, "OPERATOR_MAIL_PROVIDER")
+    if _is_stub(name):
+        return InMemoryMailAdapter(messages)
+    _require_env("OPERATOR_MAIL_URL")
+    _require_env("OPERATOR_MAIL_API_KEY")
     raise NotImplementedError(
-        f"live model provider {name!r} is not wired yet; pass a ModelAdapter or use stub"
+        f"live mail provider {name!r} is not wired yet; missing live mail endpoint implementation"
     )
+
+
+def build_factory_adapter(provider: str | None = None) -> FactoryAdapter:
+    name = _provider_name(provider, "OPERATOR_FACTORY_PROVIDER")
+    if _is_stub(name):
+        return LocalFactoryAdapter()
+    _require_env("OPERATOR_FACTORY_URL")
+    _require_env("OPERATOR_FACTORY_API_KEY")
+    raise NotImplementedError(
+        f"live Factory provider {name!r} is not wired yet; missing Factory v1 endpoint implementation"
+    )
+
+
+def build_market_adapter(path_or_provider: str | None = None, root: Path | None = None) -> MarketAdapter:
+    market_url = os.environ.get("OPERATOR_MARKET_URL", "").strip()
+    raw = (path_or_provider or os.environ.get("OPERATOR_MARKET_PATH") or "market/companies.json").strip()
+    if market_url or raw.startswith("http://") or raw.startswith("https://"):
+        endpoint = market_url or raw
+        raise NotImplementedError(
+            f"live market endpoint {endpoint!r} is not wired yet; missing OPERATOR_MARKET_URL implementation"
+        )
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (Path(root) if root else Path.cwd()) / path
+    if not path.exists():
+        raise FileNotFoundError(f"market roster not found: {path}")
+    return JsonMarketAdapter(path)
+
+
+def env_is_set(name: str) -> bool:
+    return bool(os.environ.get(name, "").strip())
