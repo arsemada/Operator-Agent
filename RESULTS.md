@@ -82,3 +82,9 @@ These items have not been run. No figures are recorded for them:
 - Cost per simulated day and per agent from a live model
 - pass^k eval results
 - Friday market-week end states
+
+## Live OpenRouter Verification (2026-12-26)
+- Pre-flight (`python -m src.operator_agent --check`): `status: ready` (5 agents, 12 rules, `RULES.md` matched, `openrouter` active)
+- Live cycle: 3 outreach drafts routed (`nadia`, `devon`, `claire`); 6 skipped (`idle no pending lead step`)
+- Cost (`runtime/cost.json`): `$0.00049065` total (`$0.00017325`, `$0.000159`, `$0.0001584`)
+- Status: `kill_switch: False`, `pending approvals: 0`, `recent blocked traces: 0`
