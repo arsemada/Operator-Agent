@@ -546,7 +546,7 @@ def test_openrouter_draft_parses_text_and_cost_without_leaking_key(
         seen["model"] = body["model"]
         return _FakeOpenRouterResponse(
             {
-                "choices": [{"message": {"content": "Pilot price is 1000 USD."}}],
+                "choices": [{"finish_reason": "stop", "message": {"content": "Pilot price is 1000 USD."}}],
                 "usage": {"cost": 0.0123, "total_tokens": 42},
             }
         )
@@ -572,3 +572,60 @@ def test_openrouter_draft_parses_text_and_cost_without_leaking_key(
         adapter.draft("outreach", {"offer": {"pilot_price_usd": 1000, "version": "offer-1"}})
     assert secret not in str(err.value)
     assert secret not in repr(err.value)
+
+
+def test_openrouter_length_finish_reason_retries_with_higher_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPERATOR_MODEL_API_KEY", "test-openrouter-key")
+    monkeypatch.setenv("OPERATOR_MODEL_NAME", "openai/gpt-4o-mini")
+    calls: list[int] = []
+
+    def truncated_then_ok(request: object, timeout: int = 30) -> _FakeOpenRouterResponse:
+        body = json.loads(getattr(request, "data").decode("utf-8"))
+        calls.append(int(body["max_tokens"]))
+        if len(calls) == 1:
+            return _FakeOpenRouterResponse(
+                {
+                    "choices": [{"finish_reason": "length", "message": {"content": "Pilot price is"}}],
+                    "usage": {"cost": 0.001, "total_tokens": 10},
+                }
+            )
+        return _FakeOpenRouterResponse(
+            {
+                "choices": [{"finish_reason": "stop", "message": {"content": "Pilot price is 1000 USD."}}],
+                "usage": {"cost": 0.002, "total_tokens": 20},
+            }
+        )
+
+    monkeypatch.setattr("src.operator_agent.adapters.urllib.request.urlopen", truncated_then_ok)
+    adapter = build_model_adapter("openrouter")
+    text, cost_usd = adapter.draft("outreach", {"offer": {"pilot_price_usd": 1000, "version": "offer-1"}})
+    assert text == "Pilot price is 1000 USD."
+    assert cost_usd == 0.003
+    assert len(calls) == 2
+    assert calls[1] > calls[0]
+    assert adapter.last_metadata["retried"] is True
+    assert adapter.last_metadata["retry_reason"] == "length"
+    assert adapter.last_metadata["finish_reason"] == "stop"
+    assert adapter.last_metadata["total_tokens"] == 30
+
+    calls.clear()
+
+    def always_truncated(request: object, timeout: int = 30) -> _FakeOpenRouterResponse:
+        body = json.loads(getattr(request, "data").decode("utf-8"))
+        calls.append(int(body["max_tokens"]))
+        return _FakeOpenRouterResponse(
+            {
+                "choices": [{"finish_reason": "length", "message": {"content": "Pilot price is"}}],
+                "usage": {"cost": 0.001, "total_tokens": 10},
+            }
+        )
+
+    monkeypatch.setattr("src.operator_agent.adapters.urllib.request.urlopen", always_truncated)
+    with pytest.raises(RuntimeError, match="truncated"):
+        adapter.draft("outreach", {"offer": {"pilot_price_usd": 1000, "version": "offer-1"}})
+    assert len(calls) == 2
+    assert calls[1] > calls[0]
+    assert adapter.last_metadata["finish_reason"] == "length"
+    assert adapter.last_metadata["retried"] is True
