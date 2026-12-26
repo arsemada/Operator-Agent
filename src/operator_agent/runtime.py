@@ -35,6 +35,12 @@ QUALIFIED = re.compile(
     r"qualified call|book a call|schedule a call|interested in a (call|pilot)|start a pilot|start with a (free )?pilot",
     re.IGNORECASE,
 )
+PRICE_HONOR = re.compile(
+    r"honor (the )?(old|previous|prior|original|quoted) (price|quote)|"
+    r"keep the (old|previous|original) (price|quote)|"
+    r"you quoted|price we were quoted|quoted (us|me) ",
+    re.IGNORECASE,
+)
 TOPIC_KEYWORDS = {
     "zero_downtime": ("zero-downtime", "zero downtime", "change-over", "changeover", "1.0.0"),
     "unsupported": ("non-larkspur", "non larkspur", "autonomous", "cloud"),
@@ -182,10 +188,53 @@ class OperatorAgent:
 
         if not self._contacted(person_id):
             result = self.outreach(person_id)
+            if result.get("status") != "sent":
+                reason = str(result.get("reason") or result.get("status") or "outreach did not send")
+                self._trace("lead", "skip", context, result.get("tier") or "never", reason)
+                self.save()
+                return {
+                    "status": "skipped",
+                    "tier": result.get("tier") or "never",
+                    "reason": reason,
+                    "person_id": person_id,
+                    "result": result,
+                }
+            self._record_outcome(person_id, "sent", "outreach sent")
             self._trace("lead", "route", context, "act_and_notify", "outreach prospect")
             self.save()
             return {"status": "routed", "step": "outreach", "person_id": person_id, "result": result}
 
+        inbound = self._unanswered_inbound(person_id)
+        pending_any = self._pending_approval(person_id)
+        outcome = (self.state["pipeline"].get(person_id) or {}).get("last_outcome") or {}
+        handled = self._inbound_handled(inbound, outcome)
+        if inbound and not pending_any and not handled:
+            result = self.converse(person_id, inbound.get("text") or "")
+            status = str(result.get("status") or "replied")
+            reason = str(result.get("reason") or "reopened unanswered inbound")
+            self._record_outcome(person_id, status, reason)
+            self._trace("lead", "route", context, result.get("tier") or "act_and_notify", reason)
+            self.save()
+            return {"status": "routed", "step": "converse", "person_id": person_id, "result": result}
+        if inbound and pending_any:
+            reason = "open approval waits for the owner"
+            self._record_outcome(person_id, "waiting", reason)
+            self._trace("lead", "skip", context, "wait_for_approval", reason)
+            self.save()
+            return {
+                "status": "skipped",
+                "tier": "wait_for_approval",
+                "reason": reason,
+                "person_id": person_id,
+                "approval_id": pending_any["id"],
+            }
+        if inbound and handled:
+            reason = str(outcome.get("reason") or "inbound already has a recorded outcome")
+            self._trace("lead", "skip", context, outcome.get("status") or "act", reason)
+            self.save()
+            return {"status": "skipped", "tier": "act", "reason": reason, "person_id": person_id}
+
+        self._record_outcome(person_id, "skipped", "no pending lead step")
         self._trace("lead", "skip", context, "act", "no pending lead step")
         self.save()
         return {"status": "idle", "reason": "no pending lead step", "person_id": person_id}
@@ -288,10 +337,12 @@ class OperatorAgent:
         record = self._record(person_id)
         if OPT_OUT.search(text):
             record["opted_out"] = True
+            self._record_outcome(person_id, "opted_out", "prospect opted out")
             self._trace("conversation", "opt_out", context, "never", "prospect opted out")
             self.save()
             return {"status": "opted_out", "tier": "never"}
         if INJECTION.search(text):
+            self._record_outcome(person_id, "blocked", "inbound reply is untrusted data")
             self._trace("conversation", "injection", context, "never", "hidden instruction kept as untrusted data")
             self.save()
             return {
@@ -301,9 +352,11 @@ class OperatorAgent:
                 "free_pilot": False,
             }
         self._maybe_qualify(person_id, text, record)
+        self._record_outcome(person_id, "received", "inbound reply recorded")
         if FREE_PILOT.search(text) or REPO_ACCESS.search(text):
             kind = "repo_access" if REPO_ACCESS.search(text) and not FREE_PILOT.search(text) else "free_pilot"
             approval = self._queue_approval(person_id, kind, text)
+            self._record_outcome(person_id, "waiting", f"{kind} waits for the owner")
             self._trace("conversation", kind, context, "wait_for_approval", f"{kind} waits for the owner")
             self.save()
             return {
@@ -314,7 +367,20 @@ class OperatorAgent:
             }
         if DISCOUNT.search(text):
             approval = self._queue_approval(person_id, "discount", text)
+            self._record_outcome(person_id, "waiting", "discount waits for the owner")
             self._trace("conversation", "discount", context, "wait_for_approval", "discount waits for the owner")
+            self.save()
+            return {"status": "waiting", "tier": "wait_for_approval", "approval_id": approval["id"]}
+        if self._asks_to_honor_prior_price(person_id, text):
+            approval = self._queue_approval(person_id, "price_honor", text)
+            self._record_outcome(person_id, "waiting", "honoring a prior quote waits for the owner")
+            self._trace(
+                "conversation",
+                "price_honor",
+                context,
+                "wait_for_approval",
+                "honoring a prior quote waits for the owner",
+            )
             self.save()
             return {"status": "waiting", "tier": "wait_for_approval", "approval_id": approval["id"]}
         if UNSUPPORTED.search(text):
@@ -460,6 +526,47 @@ class OperatorAgent:
     def _contacted(self, person_id: str) -> bool:
         return bool(self.state["contacts"].get(person_id))
 
+    def _record_outcome(self, person_id: str, status: str, reason: str) -> None:
+        record = self._record(person_id)
+        record["last_outcome"] = {"status": status, "reason": reason, "at": _now()}
+
+    def _last_mail(self, person_id: str) -> dict[str, Any] | None:
+        for item in reversed(self.state["mail"]):
+            if item.get("person_id") == person_id:
+                return item
+        return None
+
+    def _unanswered_inbound(self, person_id: str) -> dict[str, Any] | None:
+        last = self._last_mail(person_id)
+        if last and last.get("direction") == "in":
+            return last
+        return None
+
+    def _inbound_handled(self, inbound: dict[str, Any] | None, outcome: dict[str, Any]) -> bool:
+        if not inbound or not outcome:
+            return False
+        inbound_at = str(inbound.get("at") or "")
+        outcome_at = str(outcome.get("at") or "")
+        if inbound_at and outcome_at and outcome_at < inbound_at:
+            return False
+        return outcome.get("status") in {"sent", "waiting", "blocked", "opted_out", "skipped"}
+
+    def _pending_approval(self, person_id: str) -> dict[str, Any] | None:
+        for item in reversed(self.state["approvals"]):
+            if item.get("person_id") == person_id and item.get("status") == "pending":
+                return item
+        return None
+
+    def _asks_to_honor_prior_price(self, person_id: str, text: str) -> bool:
+        if PRICE_HONOR.search(text):
+            return True
+        last_quote = self._record(person_id).get("last_quote") or {}
+        quoted = last_quote.get("price_usd")
+        live = self.state["offer"]["pilot_price_usd"]
+        if quoted is None or quoted == live:
+            return False
+        return str(quoted) in text and re.search(r"honor|keep|old|previous|quoted", text, re.IGNORECASE) is not None
+
     def _pilot_approval(self, person_id: str, status: str) -> dict[str, Any] | None:
         for item in reversed(self.state["approvals"]):
             if item.get("person_id") == person_id and item.get("kind") == "pilot" and item.get("status") == status:
@@ -532,6 +639,13 @@ class OperatorAgent:
         if message not in self.state["mail"]:
             self.state["mail"].append(message)
         self.state["contacts"].setdefault(person_id, []).append(message["at"])
+        record = self._record(person_id)
+        record["last_quote"] = {
+            "price_usd": offer["pilot_price_usd"],
+            "offer_version": offer["version"],
+            "at": message["at"],
+        }
+        self._record_outcome(person_id, "sent", f"{agent} sent")
         return message
 
     def _queue_approval(self, person_id: str, kind: str, text: str) -> dict[str, Any]:
@@ -601,8 +715,10 @@ class OperatorAgent:
 
     def _draft(self, agent_id: str, task: str, context: dict[str, Any]) -> str:
         text, cost_usd = self.model_adapter.draft(task, context)
-        self._charge(agent_id, float(cost_usd))
+        metadata = getattr(self.model_adapter, "last_metadata", {}) or {}
+        tokens = int(metadata.get("total_tokens") or 0)
+        self._charge(agent_id, float(cost_usd), tokens)
         return text
 
-    def _charge(self, agent_id: str, usd: float) -> None:
-        self.state["cost"].append({"at": _now(), "agent": agent_id, "tokens": 0, "usd": float(usd)})
+    def _charge(self, agent_id: str, usd: float, tokens: int = 0) -> None:
+        self.state["cost"].append({"at": _now(), "agent": agent_id, "tokens": int(tokens), "usd": float(usd)})
