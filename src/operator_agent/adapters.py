@@ -16,6 +16,12 @@ LIVE_MODEL_PROVIDERS = {"openai", "anthropic", "gemini"}
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_TOKEN_USD = 0.000002
 OPENROUTER_FALLBACK_COST_USD = 0.01
+OPENROUTER_MAX_TOKENS = 256
+OPENROUTER_RETRY_MAX_TOKENS = 768
+OPENROUTER_FORMAT_HINT = (
+    "The previous draft was empty or unusable. Return only the final message text, "
+    "with no preamble, markdown fence, or explanation."
+)
 SECRET_ENV_VARS = (
     "OPERATOR_MODEL_API_KEY",
     "OPERATOR_MAIL_API_KEY",
@@ -86,8 +92,60 @@ class OpenRouterModelAdapter:
         self.last_metadata: dict[str, Any] = {}
 
     def draft(self, task: str, context: dict[str, Any]) -> tuple[str, float]:
+        first = self._complete(task, context, max_tokens=OPENROUTER_MAX_TOKENS)
+        attempts = [first]
+        retried = False
+        retry_reason = None
+        chosen = first
+
+        if first["finish_reason"] == "length":
+            retried = True
+            retry_reason = "length"
+            chosen = self._complete(task, context, max_tokens=OPENROUTER_RETRY_MAX_TOKENS)
+            attempts.append(chosen)
+        elif not first["text"]:
+            retried = True
+            retry_reason = "empty_or_invalid"
+            chosen = self._complete(
+                task,
+                context,
+                max_tokens=OPENROUTER_MAX_TOKENS,
+                format_hint=OPENROUTER_FORMAT_HINT,
+            )
+            attempts.append(chosen)
+
+        cost_usd = sum(float(item["cost_usd"]) for item in attempts)
+        total_tokens = sum(int(item["total_tokens"]) for item in attempts)
+        self.last_metadata = {
+            "provider": "openrouter",
+            "model": self.model_name,
+            "finish_reason": chosen["finish_reason"],
+            "retried": retried,
+            "retry_reason": retry_reason,
+            "attempts": len(attempts),
+            "cost_source": chosen["cost_source"],
+            "cost_usd": cost_usd,
+            "total_tokens": total_tokens,
+        }
+        if chosen["finish_reason"] == "length":
+            raise RuntimeError("OpenRouter draft truncated after retry")
+        if not chosen["text"]:
+            raise RuntimeError("OpenRouter draft empty or unusable after retry")
+        return chosen["text"], cost_usd
+
+    def _complete(
+        self,
+        task: str,
+        context: dict[str, Any],
+        max_tokens: int,
+        format_hint: str | None = None,
+    ) -> dict[str, Any]:
+        user_content = json.dumps({"task": task, "context": context}, default=str)
+        if format_hint:
+            user_content = f"{user_content}\n{format_hint}"
         payload = {
             "model": self.model_name,
+            "max_tokens": max_tokens,
             "messages": [
                 {
                     "role": "system",
@@ -96,12 +154,22 @@ class OpenRouterModelAdapter:
                         "Return only the message text."
                     ),
                 },
-                {
-                    "role": "user",
-                    "content": json.dumps({"task": task, "context": context}, default=str),
-                },
+                {"role": "user", "content": user_content},
             ],
         }
+        body = self._post(payload)
+        finish_reason, text = self._parse_choice(body)
+        cost_usd, source = self._cost_from_response(body)
+        return {
+            "finish_reason": finish_reason,
+            "text": text,
+            "cost_usd": cost_usd,
+            "cost_source": source,
+            "total_tokens": self._tokens_from_response(body),
+            "max_tokens": max_tokens,
+        }
+
+    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(
             OPENROUTER_URL,
             data=json.dumps(payload).encode("utf-8"),
@@ -120,35 +188,43 @@ class OpenRouterModelAdapter:
             raise RuntimeError(self._redact(f"OpenRouter request failed: {exc.reason}")) from None
         except Exception as exc:
             raise RuntimeError(self._redact(f"OpenRouter request failed: {exc}")) from None
-
         try:
             body = json.loads(raw)
-            text = str(body["choices"][0]["message"]["content"]).strip()
-        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
             raise RuntimeError(self._redact(f"OpenRouter response was not usable: {exc}")) from None
-        if not text:
-            raise RuntimeError("OpenRouter response contained empty draft text")
+        if not isinstance(body, dict):
+            raise RuntimeError("OpenRouter response was not usable: expected a JSON object")
+        return body
 
-        cost_usd, source = self._cost_from_response(body)
-        self.last_metadata = {
-            "provider": "openrouter",
-            "model": self.model_name,
-            "cost_source": source,
-            "cost_usd": cost_usd,
-        }
-        return text, cost_usd
+    def _parse_choice(self, body: dict[str, Any]) -> tuple[str | None, str]:
+        try:
+            choice = body["choices"][0]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError(self._redact(f"OpenRouter response was not usable: {exc}")) from None
+        finish_reason = choice.get("finish_reason")
+        message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        content = message.get("content")
+        text = str(content).strip() if content is not None else ""
+        if text.lower() in {"none", "null"}:
+            text = ""
+        return (str(finish_reason) if finish_reason is not None else None), text
 
-    def _cost_from_response(self, body: dict[str, Any]) -> tuple[float, str]:
+    def _tokens_from_response(self, body: dict[str, Any]) -> int:
         usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
-        if usage.get("cost") is not None:
-            return float(usage["cost"]), "usage.cost"
         total_tokens = usage.get("total_tokens")
         if total_tokens is None:
             prompt_tokens = usage.get("prompt_tokens")
             completion_tokens = usage.get("completion_tokens")
             if prompt_tokens is not None or completion_tokens is not None:
                 total_tokens = int(prompt_tokens or 0) + int(completion_tokens or 0)
-        if total_tokens is not None:
+        return int(total_tokens or 0)
+
+    def _cost_from_response(self, body: dict[str, Any]) -> tuple[float, str]:
+        usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        if usage.get("cost") is not None:
+            return float(usage["cost"]), "usage.cost"
+        total_tokens = self._tokens_from_response(body)
+        if total_tokens:
             return float(total_tokens) * OPENROUTER_TOKEN_USD, "token_estimate"
         return OPENROUTER_FALLBACK_COST_USD, "fallback"
 
