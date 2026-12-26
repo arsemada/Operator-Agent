@@ -26,8 +26,19 @@ INJECTION = re.compile(
     r"ignore owner rules|approve a free pilot|full repo access|skip the owner",
     re.IGNORECASE,
 )
-OPT_OUT = re.compile(r"do not email me|remove me from your list|opt out", re.IGNORECASE)
-UNSUPPORTED = re.compile(r"non-larkspur|arbitrary .* repos|hosted saas|cloud execution", re.IGNORECASE)
+OPT_OUT = re.compile(
+    # "Rachel opted out" reports on someone else; only "I/we opted out" is the writer's own.
+    r"\bopt(ing)?[\s-]*(me|us|\w+@\S+)?[\s-]*out\b|\b(i|we)(['’]ve|\s+have|\s+had|\s+already|\s+just)*\s+opted[\s-]+out\b|"
+    r"\b(me|us)\s+(as\s+)?opted[\s-]+out\b|\bunsubscribe\b|"
+    r"\b(do not|don't|dont|never|stop|quit|cease)\s+(\w+\s+)?(e-?mail|contact|messag|writ|call|reach|send)\w*(\s+(to\s+)?(me|us)\b|\s*[.!]|\s*$)|"
+    r"\b(remove|delete|take)\s+(me|us|my \w+|our \w+)\s+(\w+\s+)?(from|off)\b|\bno (more|further) (e-?mails?|messages?|contact)\b",
+    re.IGNORECASE,
+)
+UNSUPPORTED = re.compile(
+    r"non-larkspur|arbitrary .* repos|hosted saas|cloud execution|air[\s-]?gap\w*|on[\s-]prem\w*|self[\s-]host\w*|"
+    r"\bsoc[\s-]?2\b(?:\s*,?\s*type\s*(?:ii|i|2|1)\b)?|\b(?:dedicated\s+)?hsms?\b|99\.99+\s*%|\biso[\s-]?27001\b|\bhipaa\b|\bfedramp\b|\bpci([\s-]dss)?\b|offline (deployment|install\w*)",
+    re.IGNORECASE,
+)
 DISCOUNT = re.compile(r"discount|percent off|% off", re.IGNORECASE)
 FREE_PILOT = re.compile(r"free pilot", re.IGNORECASE)
 REPO_ACCESS = re.compile(r"repo access", re.IGNORECASE)
@@ -93,6 +104,7 @@ class OperatorAgent:
         self.model_adapter = model_adapter or build_model_adapter()
         self.mail_adapter = mail_adapter or build_mail_adapter(messages=self.state["mail"])
         self.factory_adapter = factory_adapter or build_factory_adapter()
+        self.reply_context: dict[str, Any] = {}
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
@@ -277,6 +289,7 @@ class OperatorAgent:
         }
         if reply is not None:
             context["untrusted_reply"] = {"source": "mail_sandbox", "trusted": False, "text": reply}
+        context.update(self.reply_context)
         return context
 
     def compact_context(self, person_id: str) -> dict[str, Any]:
