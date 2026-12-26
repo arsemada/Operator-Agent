@@ -19,7 +19,12 @@ Do not claim hosted SaaS, autonomous delivery on arbitrary non-Larkspur repos, o
 ## Known gaps
 
 - Friday market week has not been run.
-- Saturday sales week, 30-team market, live LLM loop, traces, memory snapshots, and pass^k evals are pending.
+- Saturday sales week, 30-team market, traces, memory snapshots, and pass^k evals are pending.
+- Live SMTP mail is not wired. `OPERATOR_MAIL_PROVIDER` still fails loudly outside stub mode.
+- Live Factory v1 HTTP is not wired. `OPERATOR_FACTORY_PROVIDER` still fails loudly outside stub mode.
+- The unseen Market Week roster and `OPERATOR_MARKET_URL` HTTP loading are not wired.
+- Market Week HTTP 502 retry handling is not implemented for live Mail, Factory v1, or Market roster endpoints, because those HTTP adapters are not wired yet.
+- OpenRouter retries a truncated or empty draft once, but it does not yet retry HTTP 502 from OpenRouter.
 - `interim/` remains as the earlier prototype until the owner decides to retire it.
 - Size budgets in `CONTEXT.md` are not measured yet.
 - Sealed Sim Hours answer keys are not in this repository.
