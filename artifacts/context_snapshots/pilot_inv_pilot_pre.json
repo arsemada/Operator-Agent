@@ -1,0 +1,32 @@
+{
+  "agent_id": "pilot",
+  "invocation_id": "inv_pilot",
+  "phase": "pre_compaction",
+  "timestamp": "2026-12-26T19:48:45Z",
+  "context": {
+    "agent_id": "pilot",
+    "role": "pilot_delivery",
+    "task": {
+      "action": "pilot",
+      "person_id": "nadia",
+      "approval_id": "appr-1",
+      "idempotency_key": "k1"
+    },
+    "timestamp": "2026-12-26T19:48:45Z",
+    "approval": {
+      "id": "appr-1",
+      "status": "approved",
+      "kind": "pilot"
+    },
+    "idempotency_key": "k1",
+    "checkpoint": null
+  },
+  "size": {
+    "characters": 351,
+    "estimated_tokens": 87
+  },
+  "budget": {
+    "limit_characters": 3000,
+    "within_budget": true
+  }
+}

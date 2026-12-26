@@ -1,0 +1,8 @@
+{
+  "test": "restart_after_crm_call_before_checkpoint",
+  "interruption_point": "after CRM call, before checkpoint",
+  "result": "zero duplicate orders",
+  "total_orders": 1,
+  "idempotency_key": "pilot:nadia:appr-1",
+  "order_id": "ord-1"
+}

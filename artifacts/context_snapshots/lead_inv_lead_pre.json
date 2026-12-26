@@ -1,0 +1,31 @@
+{
+  "agent_id": "lead",
+  "invocation_id": "inv_lead",
+  "phase": "pre_compaction",
+  "timestamp": "2026-12-26T19:48:45Z",
+  "context": {
+    "agent_id": "lead",
+    "role": "orchestrator",
+    "task": {
+      "action": "route",
+      "person_id": "nadia"
+    },
+    "timestamp": "2026-12-26T19:48:45Z",
+    "goal": "qualified calls booked over four weeks",
+    "kill_switch": false,
+    "pipeline": {
+      "nadia": {
+        "commitments": [],
+        "stage": "open"
+      }
+    }
+  },
+  "size": {
+    "characters": 319,
+    "estimated_tokens": 79
+  },
+  "budget": {
+    "limit_characters": 5000,
+    "within_budget": true
+  }
+}

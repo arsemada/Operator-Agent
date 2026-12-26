@@ -1,0 +1,53 @@
+{
+  "total_cost_usd": 0.00049065,
+  "total_calls": 12,
+  "by_day": {
+    "2026-12-25": {
+      "date": "2026-12-25",
+      "total_cost_usd": 0.0,
+      "calls": 9,
+      "agents": {
+        "research": {
+          "calls": 3,
+          "cost_usd": 0.0
+        },
+        "outreach": {
+          "calls": 6,
+          "cost_usd": 0.0
+        }
+      }
+    },
+    "2026-12-26": {
+      "date": "2026-12-26",
+      "total_cost_usd": 0.00049065,
+      "calls": 3,
+      "agents": {
+        "outreach": {
+          "calls": 3,
+          "cost_usd": 0.00049065
+        }
+      }
+    }
+  },
+  "by_agent": {
+    "outreach": {
+      "agent": "outreach",
+      "total_cost_usd": 0.00049065,
+      "calls": 9,
+      "days": [
+        "2026-12-25",
+        "2026-12-26"
+      ]
+    },
+    "research": {
+      "agent": "research",
+      "total_cost_usd": 0.0,
+      "calls": 3,
+      "days": [
+        "2026-12-25"
+      ]
+    }
+  },
+  "source": "C:\\Users\\arsem\\Documents\\GitHub\\Operator-Agent\\runtime\\cost.json",
+  "generated_at": "2026-12-26T19:41:48.912320Z"
+}

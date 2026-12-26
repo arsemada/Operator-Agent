@@ -1,0 +1,39 @@
+{
+  "total_snapshots": 7,
+  "by_agent": {
+    "conversation": {
+      "pre_compaction": 2,
+      "post_compaction": 1,
+      "total_chars_pre": 4624,
+      "total_chars_post": 2352
+    },
+    "lead": {
+      "pre_compaction": 1,
+      "post_compaction": 0,
+      "total_chars_pre": 319,
+      "total_chars_post": 0
+    },
+    "outreach": {
+      "pre_compaction": 1,
+      "post_compaction": 0,
+      "total_chars_pre": 4384,
+      "total_chars_post": 0
+    },
+    "pilot": {
+      "pre_compaction": 1,
+      "post_compaction": 0,
+      "total_chars_pre": 351,
+      "total_chars_post": 0
+    },
+    "research": {
+      "pre_compaction": 1,
+      "post_compaction": 0,
+      "total_chars_pre": 1578,
+      "total_chars_post": 0
+    }
+  },
+  "by_phase": {
+    "pre_compaction": 6,
+    "post_compaction": 1
+  }
+}

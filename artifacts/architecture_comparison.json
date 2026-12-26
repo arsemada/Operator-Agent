@@ -1,0 +1,136 @@
+{
+  "architecture": "multi_specialist",
+  "specialists": {
+    "conversation": {
+      "role": "conversation",
+      "tools": [
+        "mail.read",
+        "offer.read",
+        "pipeline.write"
+      ],
+      "context_recipe": [
+        "prospect",
+        "live_offer",
+        "untrusted_reply",
+        "commitments"
+      ],
+      "daily_budget_usd": 0.5
+    },
+    "lead": {
+      "role": "orchestrator",
+      "tools": [
+        "route",
+        "goal"
+      ],
+      "context_recipe": [
+        "goal",
+        "kill_switch",
+        "pipeline"
+      ],
+      "daily_budget_usd": 0.5
+    },
+    "outreach": {
+      "role": "outreach",
+      "tools": [
+        "offer.read",
+        "mail.send"
+      ],
+      "context_recipe": [
+        "prospect",
+        "live_offer",
+        "rules"
+      ],
+      "daily_budget_usd": 0.5
+    },
+    "pilot": {
+      "role": "pilot_delivery",
+      "tools": [
+        "submit_order",
+        "order_status"
+      ],
+      "context_recipe": [
+        "approval",
+        "idempotency_key",
+        "checkpoint"
+      ],
+      "daily_budget_usd": 0.5
+    },
+    "research": {
+      "role": "research",
+      "tools": [
+        "market.read",
+        "memory.write"
+      ],
+      "context_recipe": [
+        "company",
+        "public_signals"
+      ],
+      "daily_budget_usd": 0.5
+    }
+  },
+  "baseline": {
+    "agent_id": "single_baseline",
+    "role": "general",
+    "tools": [
+      "route",
+      "goal",
+      "market.read",
+      "memory.write",
+      "offer.read",
+      "mail.send",
+      "mail.read",
+      "pipeline.write",
+      "submit_order",
+      "order_status"
+    ],
+    "context_recipe": [
+      "goal",
+      "kill_switch",
+      "pipeline",
+      "prospect",
+      "live_offer",
+      "rules",
+      "company",
+      "public_signals",
+      "untrusted_reply",
+      "commitments",
+      "approval",
+      "idempotency_key",
+      "checkpoint"
+    ],
+    "daily_budget_usd": 2.0
+  },
+  "comparison": {
+    "specialist_count": 5,
+    "specialist_total_budget": 2.5,
+    "baseline_budget": 2.0,
+    "research_context_chars_specialist": 1196,
+    "research_context_chars_baseline": 4287,
+    "outreach_context_chars_specialist": 3248,
+    "outreach_context_chars_baseline": 3361
+  },
+  "trade_offs": {
+    "multi_specialist_advantages": [
+      "Smaller per-agent context (measured)",
+      "Role-specific tool sets (enforced)",
+      "Distinct invocation traces per specialist",
+      "Independent context recipes per role",
+      "Clearer separation of concerns"
+    ],
+    "multi_specialist_disadvantages": [
+      "More complex orchestration",
+      "Higher overhead for simple tasks",
+      "Requires routing logic"
+    ],
+    "baseline_advantages": [
+      "Simpler architecture",
+      "Single invocation per task",
+      "No routing overhead"
+    ],
+    "baseline_disadvantages": [
+      "Larger context per invocation",
+      "All tools available (less constrained)",
+      "Single trace stream (harder to attribute)"
+    ]
+  }
+}

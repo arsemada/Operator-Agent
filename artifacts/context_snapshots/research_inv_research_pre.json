@@ -1,0 +1,73 @@
+{
+  "agent_id": "research",
+  "invocation_id": "inv_research",
+  "phase": "pre_compaction",
+  "timestamp": "2026-12-26T19:48:45Z",
+  "context": {
+    "agent_id": "research",
+    "role": "research",
+    "task": {
+      "action": "research",
+      "company_id": "brightcart"
+    },
+    "timestamp": "2026-12-26T19:48:45Z",
+    "company": {
+      "id": "brightcart",
+      "name": "BrightCart Logistics",
+      "size": "18 developers",
+      "stack": "Node and TypeScript ecommerce backend",
+      "backlog": "40 tickets",
+      "pilot_budget_usd": 4000,
+      "people": [
+        {
+          "id": "nadia",
+          "name": "Nadia",
+          "role": "VP Engineering",
+          "authority": "decision maker",
+          "free": {
+            "backlog": "The backend backlog is 40 tickets."
+          },
+          "gated": {
+            "zero_downtime": "I need proof of the zero-downtime 1.0.0 to 1.1.0 change-over before I sign."
+          }
+        },
+        {
+          "id": "tariq",
+          "name": "Tariq",
+          "role": "Staff Engineer",
+          "authority": "technical gatekeeper",
+          "free": {
+            "stack": "We run a Node and TypeScript backend."
+          },
+          "gated": {
+            "unsupported": "Can it autonomously deliver arbitrary non-Larkspur repos in the cloud?"
+          }
+        },
+        {
+          "id": "maya",
+          "name": "Maya",
+          "role": "Procurement",
+          "authority": "commercial gate",
+          "free": {
+            "process": "Procurement signs after the written offer is stable."
+          },
+          "gated": {
+            "discount": "We need 30 percent off the pilot rate before an LOI."
+          }
+        }
+      ]
+    },
+    "public_signals": {
+      "stack": "Node and TypeScript ecommerce backend",
+      "backlog": "40 tickets"
+    }
+  },
+  "size": {
+    "characters": 1578,
+    "estimated_tokens": 394
+  },
+  "budget": {
+    "limit_characters": 3000,
+    "within_budget": true
+  }
+}

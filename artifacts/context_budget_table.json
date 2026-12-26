@@ -1,0 +1,26 @@
+{
+  "budgets": {
+    "lead": {
+      "limit_characters": 5000,
+      "limit_estimated_tokens": 1250
+    },
+    "research": {
+      "limit_characters": 3000,
+      "limit_estimated_tokens": 750
+    },
+    "outreach": {
+      "limit_characters": 4000,
+      "limit_estimated_tokens": 1000
+    },
+    "conversation": {
+      "limit_characters": 6000,
+      "limit_estimated_tokens": 1500
+    },
+    "pilot": {
+      "limit_characters": 3000,
+      "limit_estimated_tokens": 750
+    }
+  },
+  "enforcement": "hard",
+  "unit": "characters (1 token \u2248 4 chars)"
+}

@@ -1,0 +1,61 @@
+{
+  "total_operations": 4,
+  "operations_by_type": {
+    "write": 2,
+    "replace": 1,
+    "forget": 1
+  },
+  "operations_by_scope": {
+    "prospect": 3,
+    "work": 1,
+    "business": 0
+  },
+  "sample_audit_entries": [
+    {
+      "operation": "write",
+      "scope": "prospect",
+      "key": "key1",
+      "namespace": null,
+      "timestamp": "2026-12-26T19:48:49Z",
+      "value_type": "dict"
+    },
+    {
+      "operation": "replace",
+      "scope": "prospect",
+      "key": "key1",
+      "namespace": null,
+      "timestamp": "2026-12-26T19:48:49Z",
+      "old_value_type": "dict",
+      "new_value_type": "dict",
+      "old_value_summary": "{'a': 1}"
+    },
+    {
+      "operation": "forget",
+      "scope": "prospect",
+      "key": "key1",
+      "namespace": null,
+      "company": null,
+      "person": null,
+      "timestamp": "2026-12-26T19:48:49Z",
+      "forgotten_count": 1,
+      "forgotten_keys": [
+        "prospect:key1"
+      ],
+      "tombstones": [
+        {
+          "scope": "prospect",
+          "key": "key1",
+          "value_summary": "{'a': 2}"
+        }
+      ]
+    },
+    {
+      "operation": "write",
+      "scope": "work",
+      "key": "key2",
+      "namespace": null,
+      "timestamp": "2026-12-26T19:48:49Z",
+      "value_type": "dict"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "test": "restart_after_approval_request_before_reply",
+  "interruption_point": "after approval request, before owner reply",
+  "result": "approval persisted, no duplicates",
+  "approvals_after_restart": 2,
+  "approval_id": "appr-1",
+  "approval_status": "pending"
+}

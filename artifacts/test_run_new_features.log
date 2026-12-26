@@ -1,0 +1,29 @@
+============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\arsem\AppData\Local\Programs\Python\Python311\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\arsem\Documents\GitHub\Operator-Agent
+configfile: pytest.ini
+plugins: anyio-4.16.0
+collecting ... collected 10 items
+
+tests/test_architecture_comparison.py::test_distinct_specialist_agents_vs_baseline PASSED [ 10%]
+tests/test_architecture_comparison.py::test_second_product_runs_without_code_changes PASSED [ 20%]
+tests/test_memory_operations.py::test_memory_write_read_replace_forget FAILED [ 30%]
+tests/test_memory_operations.py::test_memory_forget_by_namespace PASSED  [ 40%]
+tests/test_memory_operations.py::test_memory_forget_by_company_or_person PASSED [ 50%]
+tests/test_memory_operations.py::test_memory_list_keys PASSED            [ 60%]
+tests/test_memory_operations.py::test_memory_audit_filtering PASSED      [ 70%]
+tests/test_context_snapshots.py::test_context_snapshots_with_budget_enforcement PASSED [ 80%]
+tests/test_context_snapshots.py::test_context_budget_table PASSED        [ 90%]
+tests/test_context_snapshots.py::test_all_agents_context_snapshots PASSED [100%]
+
+================================== FAILURES ===================================
+____________________ test_memory_write_read_replace_forget ____________________
+tests\test_memory_operations.py:53: in test_memory_write_read_replace_forget
+    assert len(audit_trail) == 4  # write, replace, forget, forget
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: assert 3 == 4
+E    +  where 3 = len([{'operation': 'write', 'scope': 'prospect', 'key': 'brightcart', 'namespace': None, ...}, {'operation': 'replace', 'scope': 'prospect', 'key': 'brightcart', 'namespace': None, ...}, {'operation': 'forget', 'scope': 'prospect', 'key': 'brightcart', 'namespace': None, ...}])
+=========================== short test summary info ===========================
+FAILED tests/test_memory_operations.py::test_memory_write_read_replace_forget
+========================= 1 failed, 9 passed in 1.04s =========================

@@ -1,0 +1,7 @@
+{
+  "test": "restart_after_ingest_before_tool_call",
+  "interruption_point": "after ingest, before tool call",
+  "result": "zero duplicates",
+  "research_executions": 1,
+  "traces_count": 1
+}

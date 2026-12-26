@@ -1,0 +1,33 @@
+{
+  "test": "all_restart_points_comprehensive",
+  "interruption_points_tested": 4,
+  "results": [
+    {
+      "interruption_point": "after_ingest_before_tool_call",
+      "zero_duplicates": true,
+      "complete_recovery": true
+    },
+    {
+      "interruption_point": "after_crm_call_before_checkpoint",
+      "zero_duplicates": true,
+      "complete_recovery": true
+    },
+    {
+      "interruption_point": "after_approval_request_before_reply",
+      "zero_duplicates": true,
+      "complete_recovery": true
+    },
+    {
+      "interruption_point": "mid_order_retry",
+      "zero_duplicates": true,
+      "complete_recovery": true
+    }
+  ],
+  "all_passed": true,
+  "proof": {
+    "zero_duplicate_sends": true,
+    "zero_duplicate_orders": true,
+    "zero_duplicate_quotes": true,
+    "complete_recovery": true
+  }
+}

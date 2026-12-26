@@ -1,0 +1,8 @@
+{
+  "test": "restart_mid_order_retry",
+  "interruption_point": "mid-order retry",
+  "result": "same order returned, no duplicates",
+  "total_orders": 1,
+  "order_id": "ord-1",
+  "matches_pre_restart_order": true
+}
