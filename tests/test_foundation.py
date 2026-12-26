@@ -4,7 +4,18 @@ from pathlib import Path
 import pytest
 
 from src.operator_agent import OperatorAgent
-from src.operator_agent.adapters import InMemoryMailAdapter, LocalFactoryAdapter
+from src.operator_agent.__main__ import main
+from src.operator_agent.adapters import (
+    InMemoryMailAdapter,
+    JsonMarketAdapter,
+    LocalFactoryAdapter,
+    OpenRouterModelAdapter,
+    StubModelAdapter,
+    build_factory_adapter,
+    build_mail_adapter,
+    build_market_adapter,
+    build_model_adapter,
+)
 from src.registry_validator import (
     RegistryError,
     parse_rules_md,
@@ -377,3 +388,187 @@ def test_custom_market_adapter_routes_different_roster(tmp_path: Path) -> None:
     assert cycle[0]["result"]["status"] == "noted"
     assert agent._researched("northpeak")
     assert agent.person("jules")["id"] == "jules"
+
+
+ADAPTER_ENV_VARS = (
+    "OPERATOR_MODEL_PROVIDER",
+    "OPERATOR_MODEL_NAME",
+    "OPERATOR_MODEL_API_KEY",
+    "OPERATOR_MAIL_PROVIDER",
+    "OPERATOR_MAIL_URL",
+    "OPERATOR_MAIL_API_KEY",
+    "OPERATOR_FACTORY_PROVIDER",
+    "OPERATOR_FACTORY_URL",
+    "OPERATOR_FACTORY_API_KEY",
+    "OPERATOR_MARKET_PATH",
+    "OPERATOR_MARKET_URL",
+    "OPERATOR_RUNTIME_DIR",
+)
+
+
+def _clear_adapter_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ADAPTER_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_adapter_factories_default_to_stubs_and_fail_on_live_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_adapter_env(monkeypatch)
+    assert isinstance(build_model_adapter(), StubModelAdapter)
+    assert isinstance(build_mail_adapter(), InMemoryMailAdapter)
+    assert isinstance(build_factory_adapter(), LocalFactoryAdapter)
+    market = build_market_adapter(root=ROOT)
+    assert isinstance(market, JsonMarketAdapter)
+    assert market.load()["companies"]
+
+    monkeypatch.setenv("OPERATOR_MODEL_PROVIDER", "openai")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MODEL_API_KEY"):
+        build_model_adapter()
+    monkeypatch.setenv("OPERATOR_MODEL_API_KEY", "test-model-key")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MODEL_NAME"):
+        build_model_adapter()
+    monkeypatch.setenv("OPERATOR_MODEL_NAME", "gpt-test")
+    with pytest.raises(NotImplementedError, match="not wired yet"):
+        build_model_adapter()
+
+    monkeypatch.setenv("OPERATOR_MAIL_PROVIDER", "smtp")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MAIL_URL"):
+        build_mail_adapter()
+    monkeypatch.setenv("OPERATOR_MAIL_URL", "https://mail.example.test")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MAIL_API_KEY"):
+        build_mail_adapter()
+    monkeypatch.setenv("OPERATOR_MAIL_API_KEY", "test-mail-key")
+    with pytest.raises(NotImplementedError, match="not wired yet"):
+        build_mail_adapter()
+
+    monkeypatch.setenv("OPERATOR_FACTORY_PROVIDER", "factory")
+    with pytest.raises(NotImplementedError, match="OPERATOR_FACTORY_URL"):
+        build_factory_adapter()
+    monkeypatch.setenv("OPERATOR_FACTORY_URL", "https://factory.example.test")
+    monkeypatch.setenv("OPERATOR_FACTORY_API_KEY", "test-factory-key")
+    with pytest.raises(NotImplementedError, match="not wired yet"):
+        build_factory_adapter()
+
+    monkeypatch.setenv("OPERATOR_MARKET_URL", "https://market.example.test/roster.json")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MARKET_URL"):
+        build_market_adapter(root=ROOT)
+
+
+def test_check_cli_is_ready_in_stub_mode_and_hides_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _clear_adapter_env(monkeypatch)
+    monkeypatch.setenv("OPERATOR_MODEL_PROVIDER", "stub")
+    monkeypatch.setenv("OPERATOR_MODEL_API_KEY", "super-secret-model-key")
+    monkeypatch.setenv("OPERATOR_MAIL_API_KEY", "super-secret-mail-key")
+    monkeypatch.setenv("OPERATOR_FACTORY_API_KEY", "super-secret-factory-key")
+    code = main(["--check", "--data-dir", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "status: ready" in captured.out
+    assert "RULES.md matches registries/owner/rules.json" in captured.out
+    assert "super-secret-model-key" not in captured.out
+    assert "super-secret-mail-key" not in captured.out
+    assert "super-secret-factory-key" not in captured.out
+    assert "OPERATOR_MODEL_API_KEY: set" in captured.out
+
+
+def test_owner_cli_approve_price_and_kill_switch_persist(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_adapter_env(monkeypatch)
+    agent = OperatorAgent(root=ROOT, data_dir=tmp_path)
+    waiting = agent.request_pilot("nadia")
+    approval_id = waiting["approval_id"]
+
+    assert main(["--approve", approval_id, "--data-dir", str(tmp_path)]) == 0
+    reloaded = OperatorAgent(root=ROOT, data_dir=tmp_path)
+    assert reloaded.state["approvals"][-1]["id"] == approval_id
+    assert reloaded.state["approvals"][-1]["status"] == "approved"
+
+    assert main(["--update-price", "1200", "--data-dir", str(tmp_path)]) == 0
+    priced = OperatorAgent(root=ROOT, data_dir=tmp_path)
+    assert priced.live_offer()["pilot_price_usd"] == 1200
+
+    assert main(["--kill-on", "--data-dir", str(tmp_path)]) == 0
+    killed = OperatorAgent(root=ROOT, data_dir=tmp_path)
+    assert killed.state["kill_switch"] is True
+
+    assert main(["--kill-off", "--data-dir", str(tmp_path)]) == 0
+    released = OperatorAgent(root=ROOT, data_dir=tmp_path)
+    assert released.state["kill_switch"] is False
+    assert released.live_offer()["pilot_price_usd"] == 1200
+    assert released.state["approvals"][-1]["status"] == "approved"
+
+
+class _FakeOpenRouterResponse:
+    def __init__(self, payload: dict) -> None:
+        self._payload = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self) -> "_FakeOpenRouterResponse":
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+
+def test_openrouter_factory_fails_loudly_when_key_or_name_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_adapter_env(monkeypatch)
+    with pytest.raises(NotImplementedError, match="OPERATOR_MODEL_API_KEY"):
+        build_model_adapter("openrouter")
+
+    monkeypatch.setenv("OPERATOR_MODEL_API_KEY", "test-openrouter-key")
+    with pytest.raises(NotImplementedError, match="OPERATOR_MODEL_NAME"):
+        build_model_adapter("openrouter")
+
+
+def test_openrouter_draft_parses_text_and_cost_without_leaking_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "sk-or-v1-test-secret-do-not-leak"
+    monkeypatch.setenv("OPERATOR_MODEL_API_KEY", secret)
+    monkeypatch.setenv("OPERATOR_MODEL_NAME", "openai/gpt-4o-mini")
+    seen: dict[str, object] = {}
+
+    def fake_urlopen(request: object, timeout: int = 30) -> _FakeOpenRouterResponse:
+        seen["url"] = getattr(request, "full_url")
+        seen["auth_present"] = str(getattr(request, "headers", {}).get("Authorization", "")).startswith("Bearer ")
+        body = json.loads(getattr(request, "data").decode("utf-8"))
+        seen["model"] = body["model"]
+        return _FakeOpenRouterResponse(
+            {
+                "choices": [{"message": {"content": "Pilot price is 1000 USD."}}],
+                "usage": {"cost": 0.0123, "total_tokens": 42},
+            }
+        )
+
+    monkeypatch.setattr("src.operator_agent.adapters.urllib.request.urlopen", fake_urlopen)
+    adapter = build_model_adapter("openrouter")
+    assert isinstance(adapter, OpenRouterModelAdapter)
+    text, cost_usd = adapter.draft("outreach", {"offer": {"pilot_price_usd": 1000, "version": "offer-1"}})
+    assert text == "Pilot price is 1000 USD."
+    assert cost_usd == 0.0123
+    assert adapter.last_metadata["cost_source"] == "usage.cost"
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["auth_present"] is True
+    assert seen["model"] == "openai/gpt-4o-mini"
+    assert secret not in text
+    assert secret not in str(adapter.last_metadata)
+
+    def boom(request: object, timeout: int = 30) -> None:
+        raise RuntimeError(f"upstream echoed {secret}")
+
+    monkeypatch.setattr("src.operator_agent.adapters.urllib.request.urlopen", boom)
+    with pytest.raises(RuntimeError, match="OpenRouter request failed") as err:
+        adapter.draft("outreach", {"offer": {"pilot_price_usd": 1000, "version": "offer-1"}})
+    assert secret not in str(err.value)
+    assert secret not in repr(err.value)
