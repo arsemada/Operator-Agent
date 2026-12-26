@@ -13,6 +13,7 @@ from src.operator_agent.adapters import (
     env_is_set,
 )
 from src.operator_agent.env import load_env_file
+from src.operator_agent.relay import default_handler, relay_settings, run_relay, serve_mcp, serve_port
 from src.operator_agent.runtime import OperatorAgent
 from src.registry_validator import RegistryError, parse_rules_md, validate_registries
 
@@ -32,6 +33,8 @@ def _parser() -> argparse.ArgumentParser:
     actions.add_argument("--update-price", type=int, metavar="USD", help="Update the live offer price")
     actions.add_argument("--kill-on", action="store_true", help="Engage the kill switch")
     actions.add_argument("--kill-off", action="store_true", help="Release the kill switch")
+    parser.add_argument("--relay", action="store_true", help="Connect out to the Sim Hours relay MCP inbox")
+    parser.add_argument("--serve", action="store_true", help="Serve the operator@1.0.0 MCP handler locally")
     return parser
 
 
@@ -142,6 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.check:
         return run_check()
+    if args.relay:
+        url, key = relay_settings()
+        run_relay(default_handler(ROOT, _data_dir(args)), url, key)
+        return 0
+    if args.serve:
+        serve_mcp(default_handler(ROOT, _data_dir(args)), port=serve_port())
+        return 0
 
     agent = _agent(args)
     if args.status:
