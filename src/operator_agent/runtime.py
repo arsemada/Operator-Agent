@@ -11,12 +11,12 @@ from typing import Any
 
 from src.operator_agent.adapters import (
     FactoryAdapter,
-    InMemoryMailAdapter,
-    JsonMarketAdapter,
-    LocalFactoryAdapter,
     MailAdapter,
     MarketAdapter,
     ModelAdapter,
+    build_factory_adapter,
+    build_mail_adapter,
+    build_market_adapter,
     build_model_adapter,
 )
 from src.registry_validator import validate_registries
@@ -75,7 +75,7 @@ class OperatorAgent:
         self.data_dir = Path(data_dir) if data_dir else self.root / "runtime"
         self.data_dir.mkdir(parents=True, exist_ok=True)
         validate_registries(self.root)
-        self.market_adapter = market_adapter or JsonMarketAdapter(self.root / "market" / "companies.json")
+        self.market_adapter = market_adapter or build_market_adapter(root=self.root)
         self.market = self.market_adapter.load()
         self.rules = _read_json(self.root / "registries" / "owner" / "rules.json")
         self.agents = {
@@ -85,8 +85,8 @@ class OperatorAgent:
         self.state_path = self.data_dir / "state.json"
         self.state = self._load_state()
         self.model_adapter = model_adapter or build_model_adapter()
-        self.mail_adapter = mail_adapter or InMemoryMailAdapter(self.state["mail"])
-        self.factory_adapter = factory_adapter or LocalFactoryAdapter()
+        self.mail_adapter = mail_adapter or build_mail_adapter(messages=self.state["mail"])
+        self.factory_adapter = factory_adapter or build_factory_adapter()
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
@@ -370,9 +370,15 @@ class OperatorAgent:
         return {"status": "waiting", "tier": "wait_for_approval", "approval_id": approval["id"]}
 
     def approve(self, approval_id: str) -> dict[str, Any]:
+        return self._set_approval_status(approval_id, "approved")
+
+    def reject(self, approval_id: str) -> dict[str, Any]:
+        return self._set_approval_status(approval_id, "rejected")
+
+    def _set_approval_status(self, approval_id: str, status: str) -> dict[str, Any]:
         for item in self.state["approvals"]:
             if item["id"] == approval_id:
-                item["status"] = "approved"
+                item["status"] = status
                 self.save()
                 return item
         raise KeyError(approval_id)
